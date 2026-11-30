@@ -8,8 +8,9 @@ Deploy `src/worker.js` (adds 6-digit code extraction for MLBB rebind emails).
 The old worker only clicked links, so rebind codes got lost.
 
 ## Current state
-- Live: version `0ee0e10f-e12b-4861-aa9e-c3650388ebda` (code extraction + clean Discord messages).
-- Unmatched emails (newsletters) now post ONE short line; links + body snippet go to logs only.
+- Live: version `c3ec42c5-0205-44ef-a6f0-8f0c541fe237` (code extraction + clean Discord messages).
+- Unmatched emails (newsletters) post NOTHING in Discord (Hora's choice); links + body snippet go to logs.
+  Exception: an unmatched Moonton/Mobile Legends email still posts a warning + body snippet.
   To debug a missed code, read `npx wrangler tail` (look for `"unmatched":true`).
 - Sender shows the From-header name ("Instapaper"), not the amazonses bounce address.
 - Old version for rollback: `9cedd877-0d42-490e-82b3-3ffbec777a19` (`npx wrangler rollback <id>`).
