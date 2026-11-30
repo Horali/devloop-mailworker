@@ -8,11 +8,13 @@ const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleW
 export default {
   async email(message, env, ctx) {
     const to = message.to;
-    const from = message.from;
+    let from = message.from;   // envelope sender (often an ugly bounce address)
     let subject = '';
     try {
       const raw = await new Response(message.raw).text();
-      subject = decodeHeaderValue(getHeader(splitHeadersBody(raw).headers, 'subject'));
+      const top = splitHeadersBody(raw).headers;
+      subject = decodeHeaderValue(getHeader(top, 'subject'));
+      from = senderName(decodeHeaderValue(getHeader(top, 'from'))) || from;
 
       const body = extractBody(raw);
       const urls = extractUrls(body);
@@ -28,11 +30,11 @@ export default {
             `🔑 **Verification code**\n📬 To: \`${to}\`\n📤 From: \`${from}\`\n📝 Subject: ${subject}\n🔢 Code: **\`${code}\`**`));
           return;
         }
-        // Nothing we recognize — show a body snippet so we can see the real format.
+        // Nothing we recognize (newsletters etc.) — one short line in Discord.
+        // The links and a body snippet go to the worker logs only (wrangler tail).
+        console.log(JSON.stringify({ unmatched: true, links: urls.slice(0, 5), body: bodySnippet(body) }));
         ctx.waitUntil(notifyDiscord(env,
-          `⚠️ **No verification link or code found**\n📬 To: \`${to}\`\n📤 From: \`${from}\`\n📝 Subject: ${subject}\n` +
-          (urls.length ? `🔎 Links seen:\n${urls.slice(0, 3).map(u => '• <' + u.slice(0, 200) + '>').join('\n')}\n` : '') +
-          `📄 Body: ${bodySnippet(body)}`));
+          `📭 Nothing to do — **${subject || '(no subject)'}** from ${from} → \`${to}\``));
         return;
       }
 
@@ -46,6 +48,14 @@ export default {
     }
   }
 };
+
+// "Instapaper <no-reply@instapaper.com>" -> "Instapaper"; bare address stays as is.
+function senderName(fromHeader) {
+  if (!fromHeader) return '';
+  const m = fromHeader.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>/);
+  if (m) return m[1].trim() || m[2].trim();
+  return fromHeader.trim();
+}
 
 // ---------- link picking ----------
 
