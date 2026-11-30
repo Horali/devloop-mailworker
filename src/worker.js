@@ -104,8 +104,10 @@ function bodySnippet(body) {
 
 // Find a 4–8 digit verification/OTP code. Conservative: needs a code-ish keyword nearby.
 function findCode(body, subject) {
-  const text = toText(body);
-  const hay = (subject || '') + ' \n ' + text;
+  // Drop links and email addresses first, so digits inside them (renbot12@..., track IDs) can't match.
+  const strip = s => String(s || '').replace(/https?:\/\/\S+/g, ' ').replace(/\S+@\S+/g, ' ');
+  const text = strip(toText(body));
+  const hay = strip(subject) + ' \n ' + text;
   const CODE_KW = /(verif\w*|confirm\w*|rebind|security|one[\s-]?time|\bOTP\b|\bcode\b|\bPIN\b|验证码|验证|校验)/i;
 
   // 1) keyword ... number  (e.g. "verification code is 123456")
