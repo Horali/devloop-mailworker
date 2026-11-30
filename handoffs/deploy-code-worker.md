@@ -1,6 +1,6 @@
-Status: waiting
-Needs user: Ren will test a rebind later, on another alt
-Updated: 2026-11-30 23:55
+Status: active
+Needs user: no
+Updated: 2026-12-01 00:20
 Agent: Claude desktop app (Code tab), Opus 5.5
 
 ## Goal and why
@@ -17,12 +17,13 @@ The old worker only clicked links, so rebind codes got lost.
 - Wrangler logged in via OAuth (account matches).
 
 ## Next steps
-1. Run `npx wrangler tail --format pretty`, Ren resends one rebind email.
+1. When Ren rebinds an alt, run `npx wrangler tail --format json` (pretty + pipe buffers) and check.
 2. Check Discord shows `🔑 Code`. If not, read the body snippet and tighten `findCode()`.
 3. Optional: move the webhook from a plain var to a real secret (see decisions).
 
 ## Open problems
-- Tested on the real Moonton code layout ("Verification code:" then the number). `npm test` runs fake emails.
+- REAL test passed: Canva signup code to codetest1@devloop.store -> worker found 506845 (2026-12-01).
+- Fake test passed on the Moonton code layout. Not yet seen: a real Moonton email (account center only opens in-game).
 
 ## Decisions and lessons (keep)
 - Deploy keeps existing secrets and email routing; only the code changes.
