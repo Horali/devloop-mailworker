@@ -30,11 +30,15 @@ export default {
             `🔑 **Verification code**\n📬 To: \`${to}\`\n📤 From: \`${from}\`\n📝 Subject: ${subject}\n🔢 Code: **\`${code}\`**`));
           return;
         }
-        // Nothing we recognize (newsletters etc.) — one short line in Discord.
+        // Nothing we recognize (newsletters etc.) — muted in Discord.
         // The links and a body snippet go to the worker logs only (wrangler tail).
         console.log(JSON.stringify({ unmatched: true, links: urls.slice(0, 5), body: bodySnippet(body) }));
-        ctx.waitUntil(notifyDiscord(env,
-          `📭 Nothing to do — **${subject || '(no subject)'}** from ${from} → \`${to}\``));
+        // Safety net: a Moonton email with no link or code means findCode() missed it.
+        if (/moonton|mobile ?legends/i.test(from + ' ' + subject + ' ' + message.from)) {
+          ctx.waitUntil(notifyDiscord(env,
+            `⚠️ **Moonton email, but no link or code found** — **${subject || '(no subject)'}** → \`${to}\`\n` +
+            `📄 ${bodySnippet(body)}`));
+        }
         return;
       }
 
