@@ -1,0 +1,14 @@
+{
+  "name": "devloop-mailworker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Email Worker for *@devloop.store — finds verification links/codes, acts on them, reports to Discord.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail --format pretty",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^3.90.0"
+  }
+}

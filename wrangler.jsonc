@@ -1,0 +1,24 @@
+{
+  // Cloudflare Worker config for the devloop.store verification-link parser.
+  // Deploy with:  wrangler deploy
+  // Live logs:    wrangler tail --format pretty
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "verification-link-parser",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-01-01",
+
+  "account_id": "8a257295c7290e884d1018b1a7403682",
+
+  // Headless Chrome used as a fallback when the direct MLBB API path doesn't apply.
+  "browser": { "binding": "BROWSER" },
+
+  "observability": { "enabled": true }
+
+  // SECRETS (do NOT put these here — set them once with wrangler):
+  //   wrangler secret put DISCORD_WEBHOOK_URL
+  //
+  // EMAIL ROUTING is configured in the Cloudflare dashboard / API, not in this file:
+  //   zone:        devloop.store  (zone id 7ab0f1f3bd986bc9c397dd6bbc5a5134)
+  //   admin@devloop.store   -> forward to the devloop Gmail
+  //   *@devloop.store       -> this worker  (catch-all)
+}
