@@ -12,7 +12,11 @@
   // Headless Chrome used as a fallback when the direct MLBB API path doesn't apply.
   "browser": { "binding": "BROWSER" },
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // The live worker keeps DISCORD_WEBHOOK_URL (and CF_ACCOUNT_ID) as plain vars set
+  // in the dashboard. Without this, `wrangler deploy` deletes them.
+  "keep_vars": true
 
   // SECRETS (do NOT put these here — set them once with wrangler):
   //   wrangler secret put DISCORD_WEBHOOK_URL
