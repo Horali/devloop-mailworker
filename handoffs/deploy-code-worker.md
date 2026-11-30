@@ -1,28 +1,29 @@
-Status: active
-Needs user: Cloudflare login (wrangler login in the browser)
-Updated: 2026-11-30 22:40
+Status: waiting
+Needs user: Ren must resend one MLBB rebind email
+Updated: 2026-11-30 23:05
 Agent: Claude desktop app (Code tab), Opus 5.5
 
 ## Goal and why
 Deploy `src/worker.js` (adds 6-digit code extraction for MLBB rebind emails).
-The deployed worker only clicks links, so rebind codes get lost.
+The old worker only clicked links, so rebind codes got lost.
 
 ## Current state
-- Repo set up from `devloop-mailworker.zip`. Git started on `main`.
-- Wrangler installed locally (`npx wrangler`). Not logged in yet. Not deployed yet.
+- New code is live: version `0da797ab-f45c-4a33-b8df-b328f220c368`.
+- Old version for rollback: `9cedd877-0d42-490e-82b3-3ffbec777a19` (`npx wrangler rollback <id>`).
+- Wrangler logged in via OAuth (account matches).
 
 ## Next steps
-1. Log in: `npx wrangler login`, Hora clicks Allow in the browser.
-2. `npx wrangler deploy`.
-3. `npx wrangler secret list`; if `DISCORD_WEBHOOK_URL` is missing, Hora pastes it via `secret put`.
-4. Run `npx wrangler tail --format pretty`, Ren resends one rebind email.
-5. Check Discord shows `🔑 Code`. If not, read the body snippet and tighten `findCode()`.
+1. Run `npx wrangler tail --format pretty`, Ren resends one rebind email.
+2. Check Discord shows `🔑 Code`. If not, read the body snippet and tighten `findCode()`.
+3. Optional: move the webhook from a plain var to a real secret (see decisions).
 
 ## Open problems
 - `findCode()` scans text that still holds URLs and 4-digit numbers (years). It can pick a wrong number. Check with the real email.
 
 ## Decisions and lessons (keep)
 - Deploy keeps existing secrets and email routing; only the code changes.
+- `DISCORD_WEBHOOK_URL` is a PLAIN dashboard var, not a secret (`secret list` is empty).
+  `keep_vars: true` in `wrangler.jsonc` stops deploy from deleting it. Do not remove that line.
 
 ## Where to look
 - `src/worker.js` `findCode()`, `README.md` "Immediate task".
