@@ -11,7 +11,7 @@ Full background: `README.md`. MLBB API notes: `docs/mlbb-reverse-engineering.md`
 
 ## Key facts
 - Account id `8a257295c7290e884d1018b1a7403682`, zone `devloop.store` id `7ab0f1f3bd986bc9c397dd6bbc5a5134`.
-- Bindings: `BROWSER` (Browser Rendering), secret `DISCORD_WEBHOOK_URL`.
+- Bindings: `BROWSER` (Browser Rendering), var `DISCORD_WEBHOOK_URL`, secret `FORWARD_TO` (Gmail copy).
 - Email routing lives in the dashboard: `admin@` → Gmail, catch-all → worker.
 - The worker stores no emails. Catch codes live: deploy first, then resend.
 
