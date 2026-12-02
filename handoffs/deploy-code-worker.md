@@ -1,6 +1,6 @@
 Status: active
 Needs user: no
-Updated: 2026-12-01 00:20
+Updated: 2026-12-02 13:40
 Agent: Claude desktop app (Code tab), Opus 5.5
 
 ## Goal and why
@@ -8,7 +8,7 @@ Deploy `src/worker.js` (adds 6-digit code extraction for MLBB rebind emails).
 The old worker only clicked links, so rebind codes got lost.
 
 ## Current state
-- Live: version `14c96015-74c6-469e-9e77-0ead2e8bc32f` (code extraction + clean Discord messages).
+- Live: version `4ddb8be1-58bd-4a8b-a344-13ce1e80a8f2` (code extraction + clean Discord messages).
 - Unmatched emails (newsletters) post NOTHING in Discord (Hora's choice); links + body snippet go to logs.
   Exception: an unmatched Moonton/Mobile Legends email still posts a warning + body snippet.
   To debug a missed code, read `npx wrangler tail` (look for `"unmatched":true`).
@@ -26,6 +26,8 @@ The old worker only clicked links, so rebind codes got lost.
 - Fake test passed on the Moonton code layout. Not yet seen: a real Moonton email (account center only opens in-game).
 
 ## Decisions and lessons (keep)
+- findCode strips dates, times, IPs and skips 19xx/20xx years. Bug 2026-12-02: a no-code
+  "LoginNotRegister" email posted "2026" from "Server time". Test case kept in test/moonton-code.mjs.
 - Deploy keeps existing secrets and email routing; only the code changes.
 - `DISCORD_WEBHOOK_URL` is a PLAIN dashboard var, not a secret (`secret list` is empty).
   `keep_vars: true` in `wrangler.jsonc` stops deploy from deleting it. Do not remove that line.
