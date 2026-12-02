@@ -27,7 +27,7 @@ The old worker only clicked links, so rebind codes got lost.
 
 ## Decisions and lessons (keep)
 - Every email is forwarded FIRST to a Gmail copy (secret `FORWARD_TO`, the verified
-  Email Routing destination), then parsed. Forward failure posts "📮 Gmail copy failed". Live-tested 2026-12-02.
+  Email Routing destination), then parsed. Forward failure posts "📮 Gmail copy failed". Live-tested 2026-12-02: Hora saw the copy in the Gmail inbox.
 - findCode strips dates, times, IPs and skips 19xx/20xx years. Bug 2026-12-02: a no-code
   "LoginNotRegister" email posted "2026" from "Server time". Test case kept in test/moonton-code.mjs.
 - Deploy keeps existing secrets and email routing; only the code changes.
