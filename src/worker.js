@@ -10,6 +10,19 @@ export default {
     const to = message.to;
     let from = message.from;   // envelope sender (often an ugly bounce address)
     let subject = '';
+
+    // Safety copy FIRST: forward the untouched email to Gmail before any parsing,
+    // so the email is still readable there if the code below breaks.
+    // FORWARD_TO is a wrangler secret and must be a verified Email Routing destination.
+    let forwardFailed = '';
+    if (env.FORWARD_TO) {
+      try { await message.forward(env.FORWARD_TO); }
+      catch (e) { forwardFailed = (e && e.message) || String(e); console.error('Forward failed:', forwardFailed); }
+    }
+    if (forwardFailed) {
+      ctx.waitUntil(notifyDiscord(env, `📮 **Gmail copy failed** for \`${to}\`: ${forwardFailed}`));
+    }
+
     try {
       const raw = await new Response(message.raw).text();
       const top = splitHeadersBody(raw).headers;

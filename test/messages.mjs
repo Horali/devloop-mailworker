@@ -25,11 +25,24 @@ const cases = [
 
 for (const [name, raw] of cases) {
   posts.length = 0;
-  const waits = [];
+  const waits = [], forwarded = [];
   await worker.email(
-    { to: 'x@devloop.store', from: '0101abc-000000@us-west-2.amazonses.com', raw: new Response(raw).body },
-    { DISCORD_WEBHOOK_URL: 'https://discord.test/hook' },
+    { to: 'x@devloop.store', from: '0101abc-000000@us-west-2.amazonses.com', raw: new Response(raw).body,
+      forward: async addr => { forwarded.push(addr); } },
+    { DISCORD_WEBHOOK_URL: 'https://discord.test/hook', FORWARD_TO: 'copy@gmail.test' },
     { waitUntil: p => waits.push(p) });
   await Promise.all(waits);
-  process.stdout.write(`--- ${name}\n${posts.join('\n')}\n`);
+  process.stdout.write(`--- ${name}  [gmail copy: ${forwarded.join(',') || 'NONE'}]\n${posts.join('\n')}\n`);
+}
+
+// Gmail copy fails (e.g. address not verified): Discord must say so, and parsing still runs.
+{
+  posts.length = 0; const waits = [];
+  await worker.email(
+    { to: 'x@devloop.store', from: 'a@b.c', raw: new Response(cases[1][1]).body,
+      forward: async () => { throw new Error('destination address not verified'); } },
+    { DISCORD_WEBHOOK_URL: 'https://discord.test/hook', FORWARD_TO: 'copy@gmail.test' },
+    { waitUntil: p => waits.push(p) });
+  await Promise.all(waits);
+  process.stdout.write(`--- gmail copy fails\n${posts.join('\n')}\n`);
 }
