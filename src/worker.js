@@ -104,19 +104,28 @@ function bodySnippet(body) {
 
 // Find a 4–8 digit verification/OTP code. Conservative: needs a code-ish keyword nearby.
 function findCode(body, subject) {
-  // Drop links and email addresses first, so digits inside them (renbot12@..., track IDs) can't match.
-  const strip = s => String(s || '').replace(/https?:\/\/\S+/g, ' ').replace(/\S+@\S+/g, ' ');
+  // Drop links, email addresses, dates, times and IPs first, so their digits can't match
+  // (renbot12@..., track IDs, "Server time: 2026-12-02 06:08:49", "IP address: 157.20.252.51").
+  const strip = s => String(s || '')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/\S+@\S+/g, ' ')
+    .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g, ' ')          // 2026-12-02
+    .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, ' ')        // 02/12/2026
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')               // 06:08:49
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, ' ');               // 157.20.252.51
   const text = strip(toText(body));
   const hay = strip(subject) + ' \n ' + text;
   const CODE_KW = /(verif\w*|confirm\w*|rebind|security|one[\s-]?time|\bOTP\b|\bcode\b|\bPIN\b|验证码|验证|校验)/i;
+  const isYear = n => /^(19|20)\d{2}$/.test(n);   // a lone 4-digit year is never the code
+  const first = re => { for (const m of hay.matchAll(re)) if (!isYear(m[1])) return m[1]; return null; };
 
   // 1) keyword ... number  (e.g. "verification code is 123456")
-  let m = hay.match(/(?:verif\w*|confirm\w*|rebind|security|one[\s-]?time|OTP|code|PIN|验证码|验证)[\s\S]{0,40}?\b(\d{4,8})\b/i);
-  if (m) return m[1];
+  let c = first(/(?:verif\w*|confirm\w*|rebind|security|one[\s-]?time|OTP|code|PIN|验证码|验证)[\s\S]{0,40}?\b(\d{4,8})\b/gi);
+  if (c) return c;
 
   // 2) number ... keyword  (e.g. "123456 is your verification code")
-  m = hay.match(/\b(\d{4,8})\b[\s\S]{0,25}?(?:is your|verif\w*|confirm\w*|\bcode\b|OTP)/i);
-  if (m) return m[1];
+  c = first(/\b(\d{4,8})\b[\s\S]{0,25}?(?:is your|verif\w*|confirm\w*|\bcode\b|OTP)/gi);
+  if (c) return c;
 
   // 3) a single standalone 6-digit number, only if a code keyword appears somewhere
   if (CODE_KW.test(hay)) {

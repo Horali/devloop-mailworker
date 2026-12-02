@@ -8,7 +8,7 @@ console.log = () => {};
 const body = (who, code) => `<html><head><title>Moonton</title></head><body>
 <table><tr><td><img src="https://x.sendcloud.net/logo.png"></td></tr>
 <tr><td><p>Dear <a href="mailto:${who}">${who}</a>,</p>
-<p>Verification code:</p><p style="font-size:32px"><b>${code}</b></p>
+${code ? `<p>Verification code:</p><p style="font-size:32px"><b>${code}</b></p>` : '<p>This email address is not registered to a Moonton account. Please register first.</p>'}
 <p>Someone tried to use Moonton Account Center to modify your account settings. If this was you, please use the code above to confirm your identity. The verification code is valid for 10 minutes.</p>
 <p>Reason: Log in via email verification</p><p>Server time: 2026-08-25 06:08:49</p><p>IP address: 157.20.252.51</p>
 <p style="color:red">Please note:</p><p style="color:red">No one can complete the process without this mail. If this wasn't you, please reset your password of your Moonton account.</p>
@@ -20,6 +20,8 @@ const cases = [
   ['rebind, devloop address', 'Moonton Account - Rebind', 'renbot12@devloop.store', '672347'],
   ['code starts with 0', 'Moonton Account - Rebind', 'renbot3@devloop.store', '048213'],
   ['verification subject', 'Moonton Account - Verification', '20260825@devloop.store', '913377'],
+  // Real bug 2026-12-02: no code in the email, worker posted the year from "Server time".
+  ['no code (LoginNotRegister)', 'Moonton Account - LoginNotRegister', 'renbot10@devloop.store', null],
 ];
 let bad = 0;
 for (const [name, subject, who, code] of cases) {
@@ -29,7 +31,8 @@ for (const [name, subject, who, code] of cases) {
     { DISCORD_WEBHOOK_URL: 'https://discord.test/hook' }, { waitUntil: p => waits.push(p) });
   await Promise.all(waits);
   const got = (posts.join('\n').match(/Code: \*\*`(\d+)`/) || [])[1];
-  if (got !== code) bad++;
-  process.stdout.write(`${got === code ? 'PASS' : 'FAIL'}  ${name}: want ${code}, got ${got ?? 'nothing'}\n`);
+  const ok = (got ?? null) === code;
+  if (!ok) bad++;
+  process.stdout.write(`${ok ? 'PASS' : 'FAIL'}  ${name}: want ${code ?? 'nothing'}, got ${got ?? 'nothing'}\n`);
 }
 process.stdout.write(bad ? `${bad} failed\n` : 'all passed\n');
