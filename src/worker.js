@@ -4,11 +4,15 @@ const KEYWORDS = /verif|confirm|activat|accept|validat|rebind/i;   // verify, ve
 const BLOCKED  = /unsubscribe|delete|remove|logout|login|signin|sign-in|password|reset|opt.?out|preferences/i;
 const FETCH_TIMEOUT_MS = 10000;
 const MOBILE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+const CODE_TTL_S = 600;
+const MAX_ENTRIES_PER_ALIAS = 10;
 
 export default {
   async email(message, env, ctx) {
     const to = message.to;
+    const alias = normalizeAlias(to);
     let from = message.from;   // envelope sender (often an ugly bounce address)
+    let rawFromHeader = '';
     let subject = '';
 
     // Safety copy FIRST: forward the untouched email to Gmail before any parsing,
@@ -27,14 +31,21 @@ export default {
       const raw = await new Response(message.raw).text();
       const top = splitHeadersBody(raw).headers;
       subject = decodeHeaderValue(getHeader(top, 'subject'));
-      from = senderName(decodeHeaderValue(getHeader(top, 'from'))) || from;
+      rawFromHeader = decodeHeaderValue(getHeader(top, 'from'));
+      from = senderName(rawFromHeader) || from;
 
       const body = extractBody(raw);
       const urls = extractUrls(body);
-      const picks = urls.filter(isVerificationUrl);
+      const noAutoClick = isNoAutoClickSender(message.from, rawFromHeader, from);
+      const picks = noAutoClick ? [] : urls.filter(isVerificationUrl);
       const code = findCode(body, subject);        // OTP / rebind code, if any
 
-      console.log(JSON.stringify({ to, from, subject, urlCount: urls.length, picks, code }));
+      console.log(JSON.stringify({ to, from, subject, urlCount: urls.length, picks, code, noAutoClick }));
+
+      if (code) {
+        const sender = extractSenderId(rawFromHeader, from, message.from);
+        await storeCode(env, alias, sender, code, Math.floor(Date.now() / 1000));
+      }
 
       if (picks.length === 0) {
         // No clickable link. Many Moonton "Rebind" emails carry a 6-digit CODE instead.
@@ -63,8 +74,134 @@ export default {
       console.error('Error processing email:', e && e.stack || e);
       ctx.waitUntil(notifyDiscord(env, `❌ **Worker error**\n📬 To: \`${to}\`\n📤 From: \`${from}\`\n💥 ${e && e.message}`));
     }
+  },
+
+  async fetch(request, env) {
+    const auth = request.headers.get('Authorization') || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const expectedToken = env && typeof env.DEVLOOP_API_TOKEN === 'string' ? env.DEVLOOP_API_TOKEN : '';
+    if (!expectedToken || !bearer || !(await timingSafeEqualStr(bearer, expectedToken))) {
+      return jsonResponse({ error: 'unauthorized' }, 401);
+    }
+
+    const url = new URL(request.url);
+    if (url.pathname !== '/code') {
+      return jsonResponse({ error: 'not_found' }, 404);
+    }
+    if (request.method !== 'GET') {
+      return jsonResponse({ error: 'method_not_allowed' }, 405);
+    }
+
+    const alias = normalizeAlias(url.searchParams.get('to') || '');
+    if (!alias || !alias.includes('@')) {
+      return jsonResponse({ error: 'invalid to' }, 400);
+    }
+
+    const sinceRaw = url.searchParams.get('since');
+    let since = 0;
+    if (sinceRaw !== null && sinceRaw !== '') {
+      if (!/^\d+$/.test(sinceRaw)) {
+        return jsonResponse({ error: 'invalid since' }, 400);
+      }
+      since = Number(sinceRaw);
+      if (!Number.isSafeInteger(since) || since < 0) {
+        return jsonResponse({ error: 'invalid since' }, 400);
+      }
+    }
+
+    if (!env || !env.CODES_KV) {
+      return jsonResponse({ error: 'storage_unavailable' }, 503);
+    }
+
+    const senderFilter = (url.searchParams.get('sender') || '').trim().toLowerCase();
+    const raw = await env.CODES_KV.get(`code:${alias}`, 'json');
+    const nowSec = Math.floor(Date.now() / 1000);
+    const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? [raw] : []);
+
+    let best = null;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const itemTime = Number(item.time);
+      if (!Number.isFinite(itemTime) || nowSec - itemTime > CODE_TTL_S || itemTime < since) continue;
+      const itemSender = String(item.sender || '').toLowerCase();
+      if (senderFilter && !itemSender.includes(senderFilter)) continue;
+      if (!best || itemTime >= Number(best.time)) {
+        best = {
+          alias: String(item.alias || alias),
+          sender: String(item.sender || ''),
+          code: String(item.code || ''),
+          time: itemTime
+        };
+      }
+    }
+
+    if (!best || !best.code) {
+      return jsonResponse({ error: 'not_found' }, 404);
+    }
+    return jsonResponse(best, 200);
   }
 };
+
+function jsonResponse(data, status) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    }
+  });
+}
+
+function normalizeAlias(raw) {
+  const s = String(raw || '').trim();
+  const angle = s.match(/<([^>]+)>/);
+  return (angle ? angle[1] : s).trim().toLowerCase();
+}
+
+function extractSenderId(rawFromHeader, fromName, envelopeFrom) {
+  const raw = String(rawFromHeader || '').trim();
+  const angle = raw.match(/<([^>\s]+@[^>\s]+)>/);
+  if (angle) return angle[1].trim().toLowerCase();
+  const bare = raw.match(/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/);
+  if (bare) return bare[1].trim().toLowerCase();
+  const fallback = String(fromName || envelopeFrom || '').trim().toLowerCase();
+  return fallback || 'unknown';
+}
+
+function isNoAutoClickSender(envelopeFrom, rawFromHeader, fromName) {
+  const hay = `${envelopeFrom || ''} ${rawFromHeader || ''} ${fromName || ''}`.toLowerCase();
+  return /(?:^|[^a-z0-9])(tiktok|tiktokmail|tiktokv|mail\.instagram\.com|instagram|facebookmail)(?:$|[^a-z0-9])/i.test(hay);
+}
+
+async function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(String(a))),
+    crypto.subtle.digest('SHA-256', enc.encode(String(b)))
+  ]);
+  const ba = new Uint8Array(da);
+  const bb = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
+}
+
+async function storeCode(env, alias, sender, code, nowSec) {
+  if (!code || !alias || !env || !env.CODES_KV) return;
+  const key = `code:${alias}`;
+  try {
+    const existing = await env.CODES_KV.get(key, 'json');
+    const prev = Array.isArray(existing) ? existing : (existing && typeof existing === 'object' ? [existing] : []);
+    const pruned = prev.filter(item =>
+      item && typeof item === 'object' && Number.isFinite(Number(item.time)) && nowSec - Number(item.time) <= CODE_TTL_S
+    );
+    pruned.push({ alias, sender, code, time: nowSec });
+    const trimmed = pruned.slice(-MAX_ENTRIES_PER_ALIAS);
+    await env.CODES_KV.put(key, JSON.stringify(trimmed), { expirationTtl: CODE_TTL_S });
+  } catch (err) {
+    console.error('KV storeCode failed:', err && err.message ? err.message : String(err));
+  }
+}
 
 // "Instapaper <no-reply@instapaper.com>" -> "Instapaper"; bare address stays as is.
 function senderName(fromHeader) {
@@ -117,27 +254,53 @@ function bodySnippet(body) {
 
 // Find a 4–8 digit verification/OTP code. Conservative: needs a code-ish keyword nearby.
 function findCode(body, subject) {
-  // Drop links, email addresses, dates, times and IPs first, so their digits can't match
-  // (renbot12@..., track IDs, "Server time: 2026-12-02 06:08:49", "IP address: 157.20.252.51").
+  // Drop links, email addresses, dates, times, IPs, postal codes, street addresses, and non-OTP numbers first,
+  // so their digits can't match (renbot12@..., track IDs, "Server time: 2026-12-02 06:08:49", "CA 94025").
   const strip = s => String(s || '')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/\S+@\S+/g, ' ')
     .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g, ' ')          // 2026-12-02
     .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, ' ')        // 02/12/2026
     .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ')               // 06:08:49
-    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, ' ');               // 157.20.252.51
-  const text = strip(toText(body));
-  const hay = strip(subject) + ' \n ' + text;
-  const CODE_KW = /(verif\w*|confirm\w*|rebind|security|one[\s-]?time|\bOTP\b|\bcode\b|\bPIN\b|验证码|验证|校验)/i;
-  const isYear = n => /^(19|20)\d{2}$/.test(n);   // a lone 4-digit year is never the code
-  const first = re => { for (const m of hay.matchAll(re)) if (!isYear(m[1])) return m[1]; return null; };
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, ' ')                // 157.20.252.51
+    .replace(/\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/g, ' ')            // CA 94025
+    .replace(/\b(?:zip|postal)\s*(?:code)?\s*[:#-]?\s*\d{4,6}\b/gi, ' ')
+    .replace(/\b\d{1,5}\s+(?:[A-Z][a-z]+\s+){0,2}(?:Road|Rd|Street|St|Way|Avenue|Ave|Boulevard|Blvd|Lane|Ln|Drive|Dr)\b/gi, ' ')
+    .replace(/(?:©|\(c\)|copyright)\s*(?:19|20)\d{2}\b/gi, ' ')
+    .replace(/[$€£¥]\s*\d[\d,.]*/g, ' ')
+    .replace(/\b(?:order|invoice|receipt|tracking|shipment|promo|coupon|discount|voucher|ticket|case|reference|ref|error|status|hex|color)\s*(?:number|no|num|id|code|#)?\s*[:#-]?\s*\d{4,8}\b/gi, ' ')
+    .replace(/\b\d{4,8}\s*(?:users|people|followers|views|likes|comments|seconds?|secs?|ms|minutes?|mins?|hours?|days?|USD|IDR|EUR|MB|GB|KB|px)\b/gi, ' ');
 
-  // 1) keyword ... number  (e.g. "verification code is 123456")
-  let c = first(/(?:verif\w*|confirm\w*|rebind|security|one[\s-]?time|OTP|code|PIN|验证码|验证)[\s\S]{0,40}?\b(\d{4,8})\b/gi);
+  const subj = strip(subject);
+  const text = strip(toText(body));
+  const hay = subj + ' \n ' + text;
+  const CODE_KW = /(verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证|校验)/i;
+  const isYear = n => /^(19|20)\d{2}$/.test(n);   // a lone 4-digit year is never the code
+  const norm = raw => String(raw || '').replace(/\s+/g, '');
+  const firstFrom = (src, re) => {
+    const all = [];
+    for (const m of src.matchAll(re)) {
+      const val = norm(m[1]);
+      if (val && !isYear(val)) all.push(val);
+    }
+    if (!all.length) return null;
+    return all.find(v => v.length === 6) || all[0];
+  };
+
+  // 0) Subject leads with a 6-digit code ("123456 is your Instagram code", "123 456 is your TikTok code")
+  if (CODE_KW.test(subj) || /\b(?:instagram|tiktok|moonton|facebook|meta)\b/i.test(subj)) {
+    const lead = subj.match(/^\s*(\d{6}|\d{3}\s\d{3})\b/);
+    if (lead && !isYear(norm(lead[1]))) return norm(lead[1]);
+    const subjCode = firstFrom(subj, /(?:verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证)[^0-9]{0,25}(?<!\d)(\d{6}|\d{3}\s\d{3}|\d{4,8})(?!\d)/gi);
+    if (subjCode) return subjCode;
+  }
+
+  // 1) keyword ... number  (e.g. "verification code is 123456", "enter this confirmation code in the app: 123456")
+  let c = firstFrom(hay, /(?:verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证)[^0-9]{0,75}(?<!\d)(\d{6}|\d{3}\s\d{3}|\d{4,8})(?!\d)/gi);
   if (c) return c;
 
-  // 2) number ... keyword  (e.g. "123456 is your verification code")
-  c = first(/\b(\d{4,8})\b[\s\S]{0,25}?(?:is your|verif\w*|confirm\w*|\bcode\b|OTP)/gi);
+  // 2) number ... keyword  (e.g. "123456 is your verification code", "123 456 adalah kode Instagram Anda")
+  c = firstFrom(hay, /(?<!\d)(\d{6}|\d{3}\s\d{3}|\d{4,8})(?!\d)[\s\S]{0,35}?(?:is your|adalah|verif\w*|confirm\w*|konfirm\w*|\bcode\b|\bkode\b|OTP)/gi);
   if (c) return c;
 
   // 3) a single standalone 6-digit number, only if a code keyword appears somewhere

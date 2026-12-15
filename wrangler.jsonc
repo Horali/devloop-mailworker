@@ -18,8 +18,12 @@
   // in the dashboard. Without this, `wrangler deploy` deletes them.
   "keep_vars": true
 
+  // KV storage for verification codes (10-minute TTL, alias -> {alias, sender, code, time}):
+  //   "kv_namespaces": [{ "binding": "CODES_KV", "id": "<created-by-wrangler>" }]
+  //
   // SECRETS (do NOT put these here — set them once with wrangler):
   //   wrangler secret put DISCORD_WEBHOOK_URL
+  //   wrangler secret put DEVLOOP_API_TOKEN
   //
   // EMAIL ROUTING is configured in the Cloudflare dashboard / API, not in this file:
   //   zone:        devloop.store  (zone id 7ab0f1f3bd986bc9c397dd6bbc5a5134)
