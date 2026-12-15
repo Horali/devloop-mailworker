@@ -93,7 +93,7 @@ export default {
     }
 
     const alias = normalizeAlias(url.searchParams.get('to') || '');
-    if (!alias || !alias.includes('@')) {
+    if (!alias || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alias)) {
       return jsonResponse({ error: 'invalid to' }, 400);
     }
 
@@ -114,7 +114,13 @@ export default {
     }
 
     const senderFilter = (url.searchParams.get('sender') || '').trim().toLowerCase();
-    const raw = await env.CODES_KV.get(`code:${alias}`, 'json');
+    let raw;
+    try {
+      raw = await env.CODES_KV.get(`code:${alias}`, 'json');
+    } catch (err) {
+      console.error('KV get failed:', err && err.message ? err.message : String(err));
+      return jsonResponse({ error: 'storage_unavailable' }, 503);
+    }
     const nowSec = Math.floor(Date.now() / 1000);
     const list = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? [raw] : []);
 
@@ -269,6 +275,9 @@ function findCode(body, subject) {
     .replace(/(?:©|\(c\)|copyright)\s*(?:19|20)\d{2}\b/gi, ' ')
     .replace(/[$€£¥]\s*\d[\d,.]*/g, ' ')
     .replace(/\b(?:order|invoice|receipt|tracking|shipment|promo|coupon|discount|voucher|ticket|case|reference|ref|error|status|hex|color)\s*(?:number|no|num|id|code|#)?\s*[:#-]?\s*\d{4,8}\b/gi, ' ')
+    .replace(/\b(?:use|apply|enter)\s+code\s+\d{4,8}\s+(?:at\s+checkout|for\s+\d+%|to\s+save|in\s+your\s+cart)\b/gi, ' ')
+    .replace(/\bcode\s*[:#-]?\s*\d{4,8}\s+(?:at\s+checkout|for\s+\d+%|off\b)/gi, ' ')
+    .replace(/\b(?:checkout|cart|coupon|discount|promo)\b[^.\n]{0,40}\bcode\s*[:#-]?\s*\d{4,8}\b/gi, ' ')
     .replace(/\b\d{4,8}\s*(?:users|people|followers|views|likes|comments|seconds?|secs?|ms|minutes?|mins?|hours?|days?|USD|IDR|EUR|MB|GB|KB|px)\b/gi, ' ');
 
   const subj = strip(subject);
@@ -276,7 +285,7 @@ function findCode(body, subject) {
   const hay = subj + ' \n ' + text;
   const CODE_KW = /(verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证|校验)/i;
   const isYear = n => /^(19|20)\d{2}$/.test(n);   // a lone 4-digit year is never the code
-  const norm = raw => String(raw || '').replace(/\s+/g, '');
+  const norm = raw => String(raw || '').replace(/[\s-]+/g, '');
   const firstFrom = (src, re) => {
     const all = [];
     for (const m of src.matchAll(re)) {
@@ -287,20 +296,22 @@ function findCode(body, subject) {
     return all.find(v => v.length === 6) || all[0];
   };
 
-  // 0) Subject leads with a 6-digit code ("123456 is your Instagram code", "123 456 is your TikTok code")
+  // 0) Subject leads with a 6-digit code ("123456 is your Instagram code", "TikTok: 123456")
   if (CODE_KW.test(subj) || /\b(?:instagram|tiktok|moonton|facebook|meta)\b/i.test(subj)) {
-    const lead = subj.match(/^\s*(\d{6}|\d{3}\s\d{3})\b/);
+    const lead = subj.match(/^\s*(\d{6}|\d{3}[\s-]\d{3})\b/);
     if (lead && !isYear(norm(lead[1]))) return norm(lead[1]);
-    const subjCode = firstFrom(subj, /(?:verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证)[^0-9]{0,25}(?<!\d)(\d{6}|\d{3}\s\d{3}|\d{4,8})(?!\d)/gi);
+    const brandLead = subj.match(/\b(?:instagram|tiktok|moonton)\s*[:\-]\s*(\d{6}|\d{3}[\s-]\d{3})\b/i);
+    if (brandLead && !isYear(norm(brandLead[1]))) return norm(brandLead[1]);
+    const subjCode = firstFrom(subj, /(?:verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证)[^0-9]{0,25}(?<![\d-])(\d{6}|\d{3}[\s-]\d{3}|\d{4,8})(?![\d-])/gi);
     if (subjCode) return subjCode;
   }
 
-  // 1) keyword ... number  (e.g. "verification code is 123456", "enter this confirmation code in the app: 123456")
-  let c = firstFrom(hay, /(?:verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证)[^0-9]{0,75}(?<!\d)(\d{6}|\d{3}\s\d{3}|\d{4,8})(?!\d)/gi);
+  // 1) keyword ... number  (e.g. "verification code is 123456", "enter this confirmation code in the app: 123-456")
+  let c = firstFrom(hay, /(?:verif\w*|confirm\w*|konfirm\w*|rebind|security|keamanan|one[\s-]?time|\bOTP\b|\bcode\b|\bkode\b|\bPIN\b|验证码|验证)[^0-9]{0,75}(?<![\d-])(\d{6}|\d{3}[\s-]\d{3}|\d{4,8})(?![\d-])/gi);
   if (c) return c;
 
-  // 2) number ... keyword  (e.g. "123456 is your verification code", "123 456 adalah kode Instagram Anda")
-  c = firstFrom(hay, /(?<!\d)(\d{6}|\d{3}\s\d{3}|\d{4,8})(?!\d)[\s\S]{0,35}?(?:is your|adalah|verif\w*|confirm\w*|konfirm\w*|\bcode\b|\bkode\b|OTP)/gi);
+  // 2) number ... keyword  (e.g. "123456 is your verification code", "123-456 adalah kode Instagram Anda")
+  c = firstFrom(hay, /(?<![\d-])(\d{6}|\d{3}[\s-]\d{3}|\d{4,8})(?![\d-])[\s\S]{0,35}?(?:is your|adalah|verif\w*|confirm\w*|konfirm\w*|\bcode\b|\bkode\b|OTP)/gi);
   if (c) return c;
 
   // 3) a single standalone 6-digit number, only if a code keyword appears somewhere

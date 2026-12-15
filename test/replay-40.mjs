@@ -897,6 +897,47 @@ virtualNow = Date.UTC(2026, 11, 2, 8, 0, 0);
     ok, `edge ${rEdge.status}, old ${rOld.status}`);
 }
 
+// Review hardening tests: checkout promo trap, hyphenated/colon code, strict `to`, KV get failure -> 503
+{
+  const kv = makeKV();
+  const env = { DISCORD_WEBHOOK_URL: 'https://discord.test/hook', DEVLOOP_API_TOKEN: TOKEN, CODES_KV: kv };
+  await deliver(worker, env, {
+    to: 'promo@devloop.store',
+    from: 'bounce@shop.example',
+    raw: mail({
+      from: 'Shop <deals@shop.example>',
+      to: 'promo@devloop.store',
+      subject: 'Save 20% today',
+      body: '<p>Use code 123456 at checkout to save on your order!</p>'
+    })
+  });
+  check('Review/01 checkout promo code ignored', kv.map.size === 0, `kv size ${kv.map.size}`);
+
+  await deliver(worker, env, {
+    to: 'hyphen@devloop.store',
+    from: 'bounce@tiktokmail.com',
+    raw: mail({
+      from: 'TikTok <no-reply@tiktokmail.com>',
+      to: 'hyphen@devloop.store',
+      subject: 'TikTok: 654-321',
+      body: '<p>Log in now.</p>'
+    })
+  });
+  const rHyphen = await apiCall({ url: 'https://mail.devloop.store/code?to=hyphen@devloop.store', env });
+  check('Review/02 subject TikTok: 654-321 parsed', rHyphen.status === 200 && rHyphen.json.code === '654321', rHyphen.text);
+
+  const rBad1 = await apiCall({ url: 'https://mail.devloop.store/code?to=' + encodeURIComponent('@'), env });
+  const rBad2 = await apiCall({ url: 'https://mail.devloop.store/code?to=' + encodeURIComponent('foo@'), env });
+  check('Review/03 malformed to (@, foo@) -> 400', rBad1.status === 400 && rBad2.status === 400, `${rBad1.status}, ${rBad2.status}`);
+
+  const brokenEnv = {
+    DEVLOOP_API_TOKEN: TOKEN,
+    CODES_KV: { async get() { throw new Error('kv down'); } }
+  };
+  const rErr = await apiCall({ url: 'https://mail.devloop.store/code?to=hyphen@devloop.store', env: brokenEnv });
+  check('Review/04 KV get failure -> 503', rErr.status === 503, `status ${rErr.status}`);
+}
+
 Date.now = realNow;
 process.stdout.write(`PASS: ${pass}  FAIL: ${fail}\n`);
 process.exitCode = fail > 0 ? 1 : 0;
