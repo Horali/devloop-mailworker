@@ -22,7 +22,7 @@ Full background: `README.md`. MLBB API notes: `docs/mlbb-reverse-engineering.md`
 
 ## Active tasks
 - Deploy the code-extraction version and test a rebind email → `handoffs/deploy-code-worker.md`
-- Devloop `@devloop.store` KV code API + TikTok/Instagram email integration (branch `feat/devloop-email-codes`, Status: `active`; pointer to `../RobotApp/handoffs/devloop-email-codes.md`).
+- Devloop `@devloop.store` KV code API + TikTok/Instagram email integration (branch `feat/devloop-email-codes`, Status: `waiting` on `wrangler login` deploy; pointer to `../RobotApp/handoffs/devloop-email-codes.md`).
 
 ## Where to look
 - `src/worker.js` — all logic (`findCode()` for codes, `mlbbDirect()` for MLBB activation).
