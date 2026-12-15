@@ -7,7 +7,7 @@
     "deploy": "wrangler deploy",
     "tail": "wrangler tail --format pretty",
     "dev": "wrangler dev",
-    "test": "node --no-warnings test/moonton-code.mjs src/worker.js && node --no-warnings test/messages.mjs src/worker.js"
+    "test": "node --no-warnings test/run-all.mjs"
   },
   "devDependencies": {
     "wrangler": "^3.90.0"
