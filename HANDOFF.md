@@ -16,13 +16,15 @@ Full background: `README.md`. MLBB API notes: `docs/mlbb-reverse-engineering.md`
 - The worker stores no emails. Catch codes live: deploy first, then resend.
 
 ## Commands
+- `powershell -ExecutionPolicy Bypass -File .\tools\deploy_codes.ps1 -DryRun` — offline check before login.
+- `powershell -ExecutionPolicy Bypass -File .\tools\deploy_codes.ps1` — after `npx wrangler login`: create `CODES_KV`, set `DEVLOOP_API_TOKEN` silently into Cloudflare + both `.env` files, deploy, and self-test.
 - `npx wrangler deploy` — push the worker.
 - `npx wrangler tail --format pretty` — live logs.
 - `npx wrangler secret list` — check the secret exists.
 
 ## Active tasks
 - Deploy the code-extraction version and test a rebind email → `handoffs/deploy-code-worker.md`
-- Devloop `@devloop.store` KV code API + TikTok/Instagram email integration (branch `feat/devloop-email-codes`, Status: `waiting` on `wrangler login` deploy; pointer to `../RobotApp/handoffs/devloop-email-codes.md`).
+- Devloop `@devloop.store` KV code API + TikTok/Instagram email integration (branch `feat/devloop-email-codes`, Status: `waiting` on `wrangler login`; how-to in `docs/deploy-codes.md`, full task file `../RobotApp-devloop-codes/handoffs/devloop-email-codes.md`).
 
 ## Where to look
 - `src/worker.js` — all logic (`findCode()` for codes, `mlbbDirect()` for MLBB activation).

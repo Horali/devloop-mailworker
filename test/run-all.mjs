@@ -9,7 +9,9 @@ const workerArg = process.argv[2] || 'src/worker.js';
 const scripts = [
   { name: 'moonton-code', file: 'test/moonton-code.mjs', kind: 'moonton' },
   { name: 'messages', file: 'test/messages.mjs', kind: 'messages' },
-  { name: 'replay-40', file: 'test/replay-40.mjs', kind: 'replay' }
+  { name: 'replay-40', file: 'test/replay-40.mjs', kind: 'replay' },
+  { name: 'deploy-script', file: 'test/deploy-script.mjs', kind: 'replay' },
+  { name: 'fake-api-readers', file: 'test/fake-api-readers.mjs', kind: 'replay' }
 ];
 
 let totalPass = 0;
