@@ -11,6 +11,7 @@ const scripts = [
   { name: 'messages', file: 'test/messages.mjs', kind: 'messages' },
   { name: 'replay-40', file: 'test/replay-40.mjs', kind: 'replay' },
   { name: 'deploy-script', file: 'test/deploy-script.mjs', kind: 'replay' },
+  { name: 'redteam-deploy', file: 'test/redteam-deploy.mjs', kind: 'replay' },
   { name: 'fake-api-readers', file: 'test/fake-api-readers.mjs', kind: 'replay' }
 ];
 

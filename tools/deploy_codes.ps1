@@ -122,9 +122,35 @@ function ConvertFrom-Jsonc {
     }
 
     $noComments = $sb.ToString()
-    # Remove trailing commas before closing } or ] outside strings.
-    $clean = [regex]::Replace($noComments, ',(\s*[}\]])', '$1')
-    return ($clean | ConvertFrom-Json)
+    # Remove trailing commas before closing } or ] strictly OUTSIDE string literals.
+    $cleanSb = New-Object System.Text.StringBuilder
+    $inStr2 = $false
+    $esc2 = $false
+    $nLen = $noComments.Length
+    for ($i = 0; $i -lt $nLen; $i++) {
+        $c = $noComments[$i]
+        if ($inStr2) {
+            [void]$cleanSb.Append($c)
+            if ($esc2) { $esc2 = $false }
+            elseif ($c -eq '\') { $esc2 = $true }
+            elseif ($c -eq '"') { $inStr2 = $false }
+            continue
+        }
+        if ($c -eq '"') {
+            $inStr2 = $true
+            [void]$cleanSb.Append($c)
+            continue
+        }
+        if ($c -eq ',') {
+            $j = $i + 1
+            while ($j -lt $nLen -and [char]::IsWhiteSpace($noComments[$j])) { $j++ }
+            if ($j -lt $nLen -and ($noComments[$j] -eq '}' -or $noComments[$j] -eq ']')) {
+                continue
+            }
+        }
+        [void]$cleanSb.Append($c)
+    }
+    return ($cleanSb.ToString() | ConvertFrom-Json)
 }
 
 function Get-CodesKvIdFromConfig($CfgObj) {
@@ -154,16 +180,19 @@ function Set-CodesKvInWranglerJsonc {
     $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
     $eol = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
 
-    # Case 1: active CODES_KV entry already exists with placeholder or old id -> replace its id.
-    $activePattern = '("binding"\s*:\s*"CODES_KV"\s*,\s*"id"\s*:\s*")[^"]*(")'
-    $uncommentedRe = '(?m)^(?![ \t]*//)(.*?"binding"\s*:\s*"CODES_KV"\s*,\s*"id"\s*:\s*")[^"]*(")'
-    $uncommentedMatch = [regex]::Match($raw, '(?m)^(?![ \t]*//).*?' + $activePattern)
-    if ($uncommentedMatch.Success) {
-        $rxActive = New-Object System.Text.RegularExpressions.Regex($uncommentedRe)
+    # Case 1: active CODES_KV entry already exists (either binding-then-id or id-then-binding) -> replace its id in place.
+    $uncommentedRe1 = '(?m)^(?![ \t]*//)(.*?"binding"\s*:\s*"CODES_KV"\s*,\s*"id"\s*:\s*")[^"]*(")'
+    $uncommentedRe2 = '(?m)^(?![ \t]*//)(.*?"id"\s*:\s*")[^"]*("\s*,\s*"binding"\s*:\s*"CODES_KV")'
+    if ([regex]::IsMatch($raw, $uncommentedRe1)) {
+        $rxActive = New-Object System.Text.RegularExpressions.Regex($uncommentedRe1)
         $updated = $rxActive.Replace($raw, ('${1}' + $NamespaceId + '${2}'), 1)
+    } elseif ([regex]::IsMatch($raw, $uncommentedRe2)) {
+        $rxActive2 = New-Object System.Text.RegularExpressions.Regex($uncommentedRe2)
+        $updated = $rxActive2.Replace($raw, ('${1}' + $NamespaceId + '${2}'), 1)
     } else {
-        # Case 2: insert kv_namespaces right after `"keep_vars": true`, replacing the commented placeholder if present.
-        $keepVarsRe = '(?m)^([ \t]*"keep_vars"\s*:\s*true)(,?)([ \t]*)\r?$'
+        # Case 2: insert kv_namespaces right after `"keep_vars": true` (preserving optional inline comment),
+        # replacing the commented placeholder if present.
+        $keepVarsRe = '(?m)^([ \t]*"keep_vars"\s*:\s*true)(,?)([ \t]*(?://[^\r\n]*)?)\r?$'
         $kvMatch = [regex]::Match($raw, $keepVarsRe)
         if (-not $kvMatch.Success) {
             throw "Could not find `"keep_vars`": true in $Path; refusing to patch wrangler.jsonc automatically"
@@ -193,7 +222,7 @@ function Set-CodesKvInWranglerJsonc {
     }
 
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    $tmp = "$Path.tmp.$PID"
+    $tmp = "$Path.tmp.$PID." + (New-RandomHex 4)
     try {
         [System.IO.File]::WriteAllText($tmp, $updated, $utf8NoBom)
         [System.IO.File]::Copy($tmp, $Path, $true)
@@ -218,7 +247,8 @@ function Invoke-Process {
         [Parameter(Mandatory = $true)][string]$FilePath,
         [string[]]$Arguments = @(),
         [Parameter(Mandatory = $true)][string]$WorkingDirectory,
-        [string]$StdinText = $null
+        [string]$StdinText = $null,
+        [int]$TimeoutMs = 120000
     )
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $FilePath
@@ -234,19 +264,26 @@ function Invoke-Process {
     $proc.StartInfo = $psi
     [void]$proc.Start()
 
-    if ($null -ne $StdinText) {
-        $proc.StandardInput.Write($StdinText)
-        $proc.StandardInput.Flush()
-        $proc.StandardInput.Close()
-    }
+    try {
+        if ($null -ne $StdinText) {
+            $proc.StandardInput.Write($StdinText)
+            $proc.StandardInput.Flush()
+            $proc.StandardInput.Close()
+        }
 
-    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-    $stderrTask = $proc.StandardError.ReadToEndAsync()
-    $proc.WaitForExit()
-    $stdout = $stdoutTask.GetAwaiter().GetResult()
-    $stderr = $stderrTask.GetAwaiter().GetResult()
-    $code = $proc.ExitCode
-    $proc.Dispose()
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutMs)) {
+            try { $proc.Kill() } catch {}
+            throw "Subprocess timed out after ${TimeoutMs}ms: $FilePath"
+        }
+        $proc.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+        $code = $proc.ExitCode
+    } finally {
+        $proc.Dispose()
+    }
 
     return [PSCustomObject]@{
         ExitCode = $code
@@ -313,7 +350,12 @@ function Test-EnvPathGitIgnored([string]$EnvPath) {
     if ($null -eq $gitCmd) {
         return [PSCustomObject]@{ Ok = $false; Reason = "git not found on PATH" }
     }
-    $res = Invoke-Process -FilePath $gitCmd.Source -Arguments @("check-ignore", "-q", $leaf) -WorkingDirectory $dir
+    # Fail closed if the .env file is ALREADY tracked in git (even if listed in .gitignore via `git add -f`).
+    $tracked = Invoke-Process -FilePath $gitCmd.Source -Arguments @("ls-files", "--error-unmatch", "--", $leaf) -WorkingDirectory $dir
+    if ($tracked.ExitCode -eq 0) {
+        return [PSCustomObject]@{ Ok = $false; Reason = "$leaf is ALREADY tracked by git in $dir; untrack it before writing secrets" }
+    }
+    $res = Invoke-Process -FilePath $gitCmd.Source -Arguments @("check-ignore", "-q", "--", $leaf) -WorkingDirectory $dir
     if ($res.ExitCode -eq 0) {
         return [PSCustomObject]@{ Ok = $true; Reason = "gitignored" }
     }
@@ -326,6 +368,9 @@ function Update-DotEnvSecretSilently {
         [Parameter(Mandatory = $true)][string]$ApiUrl,
         [Parameter(Mandatory = $true)][string]$ApiToken
     )
+    if ($ApiUrl -match '[\r\n]' -or $ApiToken -match '[\r\n\s]' -or [string]::IsNullOrWhiteSpace($ApiToken)) {
+        throw "Refusing to write malformed URL or token into .env"
+    }
     $parent = Split-Path -Parent $EnvPath
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
         throw "Target .env directory does not exist: $parent"
@@ -362,7 +407,7 @@ function Update-DotEnvSecretSilently {
     if (-not $sawTok) { [void]$outLines.Add("DEVLOOP_API_TOKEN=$ApiToken") }
 
     $content = (($outLines.ToArray()) -join "`n") + "`n"
-    $tmp = "$EnvPath.devloop.tmp.$PID"
+    $tmp = "$EnvPath.devloop.tmp.$PID." + (New-RandomHex 4)
     try {
         [System.IO.File]::WriteAllText($tmp, $content, $utf8NoBom)
         [System.IO.File]::Copy($tmp, $EnvPath, $true)
@@ -424,7 +469,7 @@ function Invoke-CodeApiRequest {
 }
 
 function Test-ValidWorkerUrl([string]$Url, [bool]$AllowLoopback) {
-    if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($Url) -or $Url -match '[\r\n]') { return $false }
     $uri = $null
     if (-not [System.Uri]::TryCreate($Url.Trim(), [System.UriKind]::Absolute, [ref]$uri)) {
         return $false
@@ -432,7 +477,12 @@ function Test-ValidWorkerUrl([string]$Url, [bool]$AllowLoopback) {
     if (-not [string]::IsNullOrEmpty($uri.UserInfo) -or -not [string]::IsNullOrEmpty($uri.Query) -or -not [string]::IsNullOrEmpty($uri.Fragment)) {
         return $false
     }
-    if ($uri.Scheme -eq "https") { return $true }
+    if ($uri.AbsolutePath -ne '/' -and $uri.AbsolutePath -ne '') {
+        return $false
+    }
+    if ($uri.Scheme -eq "https" -and $uri.Host -match '(?i)^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:workers\.dev|devloop\.store)$') {
+        return $true
+    }
     if ($AllowLoopback -and $uri.Scheme -eq "http" -and ($uri.Host -eq "127.0.0.1" -or $uri.Host -eq "localhost")) {
         return $true
     }
@@ -450,6 +500,13 @@ $wranglerEntry = $null
 $resolvedRoot = ""
 
 try {
+    if ($ExpectedAccountId -notmatch '^[0-9a-f]{32}$') {
+        throw "ExpectedAccountId must be a 32-hex Cloudflare account ID; refusing to proceed."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($WorkerUrl) -and -not (Test-ValidWorkerUrl -Url $WorkerUrl.Trim().TrimEnd('/') -AllowLoopback ([bool]$AllowLoopbackUrl))) {
+        throw "Invalid -WorkerUrl: must be a valid https://*.workers.dev (or *.devloop.store) origin with no path/query."
+    }
+
     $resolvedRoot = if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
         (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
     } else {
@@ -566,7 +623,8 @@ try {
     $whoami = Invoke-Wrangler -NodeExe $nodeExe -WranglerEntry $wranglerEntry -WorkDir $resolvedRoot -Args @("whoami")
     $whoamiClean = Strip-Ansi $whoami.Combined
     $authed = ($whoami.ExitCode -eq 0) -and ($whoamiClean -notmatch 'You are not authenticated')
-    $accountMatched = $authed -and ($whoamiClean.IndexOf($ExpectedAccountId, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+    $acctBoundaryRe = '(?i)(?<![0-9a-f])' + [regex]::Escape($ExpectedAccountId) + '(?![0-9a-f])'
+    $accountMatched = $authed -and [regex]::IsMatch($whoamiClean, $acctBoundaryRe)
 
     if ($DryRun) {
         if ($accountMatched) {
@@ -674,7 +732,11 @@ try {
 
     $resolvedUrl = $WorkerUrl.Trim().TrimEnd('/')
     if ([string]::IsNullOrWhiteSpace($resolvedUrl)) {
-        $urlMatch = [regex]::Match($depOutSafe, 'https://[A-Za-z0-9._-]+\.workers\.dev')
+        $prefRe = 'https://' + [regex]::Escape($ExpectedWorkerName) + '\.[A-Za-z0-9._-]+\.workers\.dev'
+        $urlMatch = [regex]::Match($depOutSafe, $prefRe)
+        if (-not $urlMatch.Success) {
+            $urlMatch = [regex]::Match($depOutSafe, 'https://[A-Za-z0-9._-]+\.workers\.dev')
+        }
         if (-not $urlMatch.Success -and $AllowLoopbackUrl) {
             $urlMatch = [regex]::Match($depOutSafe, 'http://(?:127\.0\.0\.1|localhost):\d+')
         }
@@ -746,10 +808,16 @@ try {
             $r200 = Invoke-CodeApiRequest -Url "$resolvedUrl/code?to=$encodedAlias&since=$since&sender=tiktok" -BearerToken $token
             $lastStatus = $r200.StatusCode
             if ($r200.StatusCode -eq 200) {
-                $bodyObj = $r200.Body | ConvertFrom-Json
-                if ($bodyObj.code -eq $expectedCode -and $bodyObj.alias -eq $selfTestAlias) {
-                    $matched = $true
-                    break
+                try {
+                    $bodyObj = $r200.Body | ConvertFrom-Json
+                    $codeProp = if ($null -ne $bodyObj) { $bodyObj.PSObject.Properties["code"] } else { $null }
+                    $aliasProp = if ($null -ne $bodyObj) { $bodyObj.PSObject.Properties["alias"] } else { $null }
+                    if ($null -ne $codeProp -and $null -ne $aliasProp -and [string]$codeProp.Value -eq $expectedCode -and [string]$aliasProp.Value -eq $selfTestAlias) {
+                        $matched = $true
+                        break
+                    }
+                } catch {
+                    # Transient non-JSON edge response during KV propagation; retry cleanly.
                 }
             }
             if ($attempt -lt 6) { Start-Sleep -Seconds 2 }
@@ -769,6 +837,11 @@ try {
     Write-Host "  Rollback if needed: npx wrangler rollback d7b2862c-5aeb-4fea-99fa-0ac6d2b16136"
     Write-Host "  Remember to commit the updated wrangler.jsonc (CODES_KV id is not a secret)."
 }
+catch {
+    $safeErr = Scrub-Output ($_.Exception.Message) $token
+    Write-Fail $safeErr
+    exit 1
+}
 finally {
     if (-not [string]::IsNullOrEmpty($selfTestTempFile) -and (Test-Path -LiteralPath $selfTestTempFile)) {
         Remove-Item -LiteralPath $selfTestTempFile -Force -ErrorAction SilentlyContinue
@@ -782,6 +855,8 @@ finally {
             )
             if ($delRes.ExitCode -eq 0) {
                 Write-Ok "Cleaned up temporary self-test key from CODES_KV"
+            } else {
+                Write-Warn "Temporary self-test key delete returned exit $($delRes.ExitCode) (it expires automatically in 60s)."
             }
         } catch {
             Write-Warn "Could not delete temporary self-test key (it expires automatically in 60s)."
